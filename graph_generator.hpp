@@ -1,6 +1,7 @@
 #ifndef GRAPH_GENERATOR_HPP
 #define GRAPH_GENERATOR_HPP
 
+#include <climits>
 #include <cstddef>
 #include <random>
 #include <stdexcept>
@@ -18,6 +19,9 @@ inline DirectedGraph<int, int> generateRandomGraph(
 ) {
 	if (minWeight > maxWeight) {
 		throw std::invalid_argument("generateRandomGraph: minWeight > maxWeight");
+	}
+	if (vertexCount > static_cast<std::size_t>(INT_MAX)) {
+		throw std::invalid_argument("generateRandomGraph: vertexCount exceeds int range");
 	}
 	DirectedGraph<int, int> graph;
 	if (vertexCount == 0) {
@@ -85,6 +89,9 @@ inline DirectedGraph<int, int> generateRandomDag(
 ) {
 	if (minWeight > maxWeight) {
 		throw std::invalid_argument("generateRandomDag: minWeight > maxWeight");
+	}
+	if (vertexCount > static_cast<std::size_t>(INT_MAX)) {
+		throw std::invalid_argument("generateRandomDag: vertexCount exceeds int range");
 	}
 	DirectedGraph<int, int> graph;
 	if (vertexCount == 0) {

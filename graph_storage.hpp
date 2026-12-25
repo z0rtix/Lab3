@@ -2,15 +2,15 @@
 #define GRAPH_STORAGE_HPP
 
 #include <cstddef>
+#include <new>
 #include <stdexcept>
 #include <utility>
 
 #include "dynamic_array.hpp"
 
-
 template <typename TVertex, typename TWeight>
 class AdjacencyList {
-	public:
+	private:
 		struct StoredEdge {
 			std::size_t toIndex;
 			TWeight weight;
@@ -30,7 +30,6 @@ class AdjacencyList {
 			explicit VertexEntry(TVertex&& v) : value(std::move(v)), outgoing() {}
 		};
 
-	private:
 		DynamicArray<VertexEntry> vertices;
 		DynamicArray<std::size_t> sortedIndices;
 		std::size_t totalEdges;
@@ -148,7 +147,13 @@ class AdjacencyList {
 				return false;
 			}
 			std::size_t newIndex = vertices.size();
-			sortedIndices.reserve(sortedIndices.size() + 1);
+			if (sortedIndices.size() == sortedIndices.getCapacity()) {
+				std::size_t curCap = sortedIndices.getCapacity();
+				if (curCap > static_cast<std::size_t>(-1) / 2) {
+					throw std::bad_alloc();
+				}
+				sortedIndices.reserve(curCap == 0 ? 4 : curCap * 2);
+			}
 			vertices.pushBack(VertexEntry(vertex));
 			try {
 				sortedIndices.insertAt(pos, newIndex);
@@ -165,7 +170,13 @@ class AdjacencyList {
 				return false;
 			}
 			std::size_t newIndex = vertices.size();
-			sortedIndices.reserve(sortedIndices.size() + 1);
+			if (sortedIndices.size() == sortedIndices.getCapacity()) {
+				std::size_t curCap = sortedIndices.getCapacity();
+				if (curCap > static_cast<std::size_t>(-1) / 2) {
+					throw std::bad_alloc();
+				}
+				sortedIndices.reserve(curCap == 0 ? 4 : curCap * 2);
+			}
 			vertices.pushBack(VertexEntry(std::move(vertex)));
 			try {
 				sortedIndices.insertAt(pos, newIndex);
@@ -191,6 +202,7 @@ class AdjacencyList {
 				}
 				VertexEntry entry(vertices[i].value);
 				const DynamicArray<StoredEdge>& oldEdges = vertices[i].outgoing;
+				entry.outgoing.reserve(oldEdges.size());
 				for (std::size_t j = 0; j < oldEdges.size(); ++j) {
 					std::size_t target = oldEdges[j].toIndex;
 					if (target == removeIdx) {
@@ -229,7 +241,7 @@ class AdjacencyList {
 			std::size_t fromIdx = 0;
 			std::size_t toIdx = 0;
 			if (!findVertexIndex(from, fromIdx) || !findVertexIndex(to, toIdx)) {
-				throw std::out_of_range("AdjacencyList::addEdge: vertex not found");
+				throw std::out_of_range("Graph::addEdge: vertex not found");
 			}
 			std::size_t edgePos = 0;
 			if (findEdgePos(fromIdx, toIdx, edgePos)) {
@@ -244,7 +256,7 @@ class AdjacencyList {
 			std::size_t fromIdx = 0;
 			std::size_t toIdx = 0;
 			if (!findVertexIndex(from, fromIdx) || !findVertexIndex(to, toIdx)) {
-				throw std::out_of_range("AdjacencyList::addEdge: vertex not found");
+				throw std::out_of_range("Graph::addEdge: vertex not found");
 			}
 			std::size_t edgePos = 0;
 			if (findEdgePos(fromIdx, toIdx, edgePos)) {
@@ -259,14 +271,28 @@ class AdjacencyList {
 			std::size_t fromIdx = 0;
 			std::size_t toIdx = 0;
 			if (!findVertexIndex(from, fromIdx) || !findVertexIndex(to, toIdx)) {
-				throw std::out_of_range("AdjacencyList::updateEdgeWeight: vertex not found");
+				throw std::out_of_range("Graph::updateEdgeWeight: vertex not found");
 			}
 			std::size_t edgePos = 0;
 			if (!findEdgePos(fromIdx, toIdx, edgePos)) {
-				throw std::out_of_range("AdjacencyList::updateEdgeWeight: edge not found");
+				throw std::out_of_range("Graph::updateEdgeWeight: edge not found");
 			}
 			TWeight copy(weight);
 			std::swap(vertices[fromIdx].outgoing[edgePos].weight, copy);
+		}
+
+		void updateEdgeWeight(const TVertex& from, const TVertex& to, TWeight&& weight) {
+			std::size_t fromIdx = 0;
+			std::size_t toIdx = 0;
+			if (!findVertexIndex(from, fromIdx) || !findVertexIndex(to, toIdx)) {
+				throw std::out_of_range("Graph::updateEdgeWeight: vertex not found");
+			}
+			std::size_t edgePos = 0;
+			if (!findEdgePos(fromIdx, toIdx, edgePos)) {
+				throw std::out_of_range("Graph::updateEdgeWeight: edge not found");
+			}
+			TWeight moved(std::move(weight));
+			std::swap(vertices[fromIdx].outgoing[edgePos].weight, moved);
 		}
 
 		bool removeEdge(const TVertex& from, const TVertex& to) {
@@ -288,11 +314,11 @@ class AdjacencyList {
 			std::size_t fromIdx = 0;
 			std::size_t toIdx = 0;
 			if (!findVertexIndex(from, fromIdx) || !findVertexIndex(to, toIdx)) {
-				throw std::out_of_range("AdjacencyList::getEdgeWeight: vertex not found");
+				throw std::out_of_range("Graph::getEdgeWeight: vertex not found");
 			}
 			std::size_t edgePos = 0;
 			if (!findEdgePos(fromIdx, toIdx, edgePos)) {
-				throw std::out_of_range("AdjacencyList::getEdgeWeight: edge not found");
+				throw std::out_of_range("Graph::getEdgeWeight: edge not found");
 			}
 			return vertices[fromIdx].outgoing[edgePos].weight;
 		}
@@ -300,7 +326,7 @@ class AdjacencyList {
 		std::size_t outDegree(const TVertex& vertex) const {
 			std::size_t idx = 0;
 			if (!findVertexIndex(vertex, idx)) {
-				throw std::out_of_range("AdjacencyList::outDegree: vertex not found");
+				throw std::out_of_range("Graph::outDegree: vertex not found");
 			}
 			return vertices[idx].outgoing.size();
 		}
@@ -308,7 +334,7 @@ class AdjacencyList {
 		std::size_t inDegree(const TVertex& vertex) const {
 			std::size_t targetIdx = 0;
 			if (!findVertexIndex(vertex, targetIdx)) {
-				throw std::out_of_range("AdjacencyList::inDegree: vertex not found");
+				throw std::out_of_range("Graph::inDegree: vertex not found");
 			}
 			std::size_t count = 0;
 			for (std::size_t i = 0; i < vertices.size(); ++i) {
@@ -334,7 +360,7 @@ class AdjacencyList {
 		void forEachOutgoingEdge(const TVertex& from, Func&& callback) const {
 			std::size_t fromIdx = 0;
 			if (!findVertexIndex(from, fromIdx)) {
-				throw std::out_of_range("AdjacencyList::forEachOutgoingEdge: vertex not found");
+				throw std::out_of_range("Graph::forEachOutgoingEdge: vertex not found");
 			}
 			const DynamicArray<StoredEdge>& list = vertices[fromIdx].outgoing;
 			for (std::size_t i = 0; i < list.size(); ++i) {

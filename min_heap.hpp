@@ -111,7 +111,7 @@ class MinHeap {
 			}
 			T result(std::move_if_noexcept(items[0]));
 			if (items.size() > 1) {
-				std::swap(items[0], items[items.size() - 1]);
+				items[0] = std::move_if_noexcept(items[items.size() - 1]);
 				items.popBack();
 				siftDown(0);
 			} else {

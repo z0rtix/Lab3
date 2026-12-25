@@ -1,8 +1,11 @@
 #include "tests.hpp"
 
+#include <climits>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -38,8 +41,8 @@ class StrictKey {
 		StrictKey(StrictKey&& other) noexcept = default;
 		~StrictKey() noexcept = default;
 
-		StrictKey& operator=(const StrictKey& other) noexcept = default;
-		StrictKey& operator=(StrictKey&& other) noexcept = default;
+		StrictKey& operator=(const StrictKey& other) = delete;
+		StrictKey& operator=(StrictKey&& other) = delete;
 
 		int get() const noexcept {
 			return value;
@@ -123,8 +126,29 @@ int MemoryTracker::copyCount = 0;
 int MemoryTracker::failCopyAt = -1;
 
 void test01EmptyAndBasicGraphOperations() {
+	DynamicArray<std::string> arr;
+	arr.pushBack("alpha");
+	arr.pushBack("beta");
+	arr.pushBack("gamma");
+	arr.pushBack("delta");
+	arr.pushBack(arr[0]);
+	CHECK(arr.size() == 5);
+	CHECK(arr[0] == "alpha");
+	CHECK(arr[4] == "alpha");
+	arr.insertAt(2, arr[1]);
+	CHECK(arr.size() == 6);
+	CHECK(arr[2] == "beta");
+	arr.removeAt(2);
+	CHECK(arr.size() == 5);
+	CHECK(arr.front() == "alpha");
+	CHECK(arr.back() == "alpha");
+
 	DirectedGraph<std::string, int> graph;
 	CHECK(graph.isEmpty());
+	std::ostringstream ossEmptyGraph;
+	graph.print(ossEmptyGraph);
+	CHECK(ossEmptyGraph.str().find("\033[") == std::string::npos);
+	CHECK(ossEmptyGraph.str().find("пуст") != std::string::npos);
 	CHECK(graph.vertexCount() == 0);
 	CHECK(graph.edgeCount() == 0);
 	CHECK(!graph.hasVertex("A"));
@@ -144,10 +168,16 @@ void test01EmptyAndBasicGraphOperations() {
 	CHECK(graph.hasVertex("C"));
 
 	CHECK(graph.addEdge("A", "B", 10));
+	CHECK(graph.addEdge("C", "A", graph.getEdgeWeight("A", "B")));
+	CHECK(graph.getEdgeWeight("C", "A") == 10);
+	CHECK(graph.removeEdge("C", "A"));
 	CHECK(!graph.addEdge("A", "B", 20));
 	CHECK(graph.getEdgeWeight("A", "B") == 10);
 	graph.updateEdgeWeight("A", "B", 15);
 	CHECK(graph.getEdgeWeight("A", "B") == 15);
+	int newW = 12;
+	graph.updateEdgeWeight("A", "B", std::move(newW));
+	CHECK(graph.getEdgeWeight("A", "B") == 12);
 
 	int w = 7;
 	CHECK(graph.addEdge("B", "C", std::move(w)));
@@ -171,12 +201,60 @@ void test01EmptyAndBasicGraphOperations() {
 	CHECK(graph.vertexCount() == 2);
 	CHECK(graph.edgeCount() == 0);
 
+	CHECK(graph.addEdge("A", "C", 5));
+	CHECK(graph.addEdge("C", "A", 9));
+	CHECK(graph.addEdge("A", "A", 1));
+	CHECK(graph.removeVertex("A"));
+	CHECK(!graph.hasVertex("A"));
+	CHECK(graph.vertexCount() == 1);
+	CHECK(graph.edgeCount() == 0);
+	CHECK(graph.hasVertex("C"));
+
+	CHECK(graph.addVertex("D"));
+	CHECK(graph.addEdge("C", "D", 4));
+	CHECK(graph.removeVertex("D"));
+	CHECK(!graph.hasVertex("D"));
+	CHECK(graph.vertexCount() == 1);
+	CHECK(graph.edgeCount() == 0);
+
+	CHECK(graph.addVertex("E"));
+	CHECK(graph.addEdge("C", "E", 8));
+	std::size_t visitedVertices = 0;
+	graph.forEachVertex([&](const auto& v) {
+		static_assert(std::is_const_v<std::remove_reference_t<decltype(v)>>, "vertex callback must be const");
+		++visitedVertices;
+	});
+	CHECK(visitedVertices == 2);
+
+	std::size_t visitedOut = 0;
+	graph.forEachOutgoingEdge("C", [&](const auto& to, const auto& weight) {
+		static_assert(std::is_const_v<std::remove_reference_t<decltype(to)>>, "target callback must be const");
+		static_assert(std::is_const_v<std::remove_reference_t<decltype(weight)>>, "weight callback must be const");
+		++visitedOut;
+	});
+	CHECK(visitedOut == 1);
+
+	std::size_t visitedEdges = 0;
+	graph.forEachEdge([&](const auto& from, const auto& to, const auto& weight) {
+		static_assert(std::is_const_v<std::remove_reference_t<decltype(from)>>, "from callback must be const");
+		static_assert(std::is_const_v<std::remove_reference_t<decltype(to)>>, "to callback must be const");
+		static_assert(std::is_const_v<std::remove_reference_t<decltype(weight)>>, "edge weight callback must be const");
+		++visitedEdges;
+	});
+	CHECK(visitedEdges == 1);
+
+	CHECK(graph.removeVertex("E"));
+	CHECK(graph.removeVertex("C"));
+	CHECK(graph.isEmpty());
+	CHECK(graph.vertexCount() == 0);
+	CHECK(graph.edgeCount() == 0);
+
 	graph.clear();
 	CHECK(graph.isEmpty());
 	CHECK(graph.vertexCount() == 0);
 	CHECK(graph.edgeCount() == 0);
 
-	std::cout << "\033[32m[OK]\033[0m Тест 01: Пустой граф, базовые операции, дубликаты и rvalue-вставка\n";
+	std::cout << "\033[32m[OK]\033[0m Тест 01: Пустой граф, базовые операции, дубликаты, самоссылка и rvalue-вставка\n";
 }
 
 void test02ExceptionsAndBoundaryCases() {
@@ -192,6 +270,38 @@ void test02ExceptionsAndBoundaryCases() {
 	caught = false;
 	try {
 		(void)arr.at(0);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)arr.front();
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)arr.back();
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		arr.insertAt(1, 42);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		arr.removeAt(0);
 	} catch (const std::out_of_range&) {
 		caught = true;
 	}
@@ -218,6 +328,39 @@ void test02ExceptionsAndBoundaryCases() {
 	caught = false;
 	try {
 		graph.addEdge(1, 2, 5);
+	} catch (const std::out_of_range& ex) {
+		CHECK(std::string(ex.what()).find("AdjacencyList") == std::string::npos);
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		graph.updateEdgeWeight(1, 2, 5);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)graph.outDegree(1);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)graph.inDegree(1);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		graph.forEachOutgoingEdge(1, [](const int&, const int&) {});
 	} catch (const std::out_of_range&) {
 		caught = true;
 	}
@@ -235,7 +378,60 @@ void test02ExceptionsAndBoundaryCases() {
 
 	caught = false;
 	try {
+		graph.updateEdgeWeight(1, 2, 10);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
 		(void)dijkstraHeap(graph, 99);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)dijkstraArray(graph, 99);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)bellmanFord(graph, 99);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	ShortestPathResult<int, int> unreachRes = dijkstraHeap(graph, 1);
+	CHECK(!unreachRes.isReachable(2));
+	CHECK(unreachRes.getPath(2).isEmpty());
+
+	caught = false;
+	try {
+		(void)unreachRes.getDistance(2);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)unreachRes.getPath(99);
+	} catch (const std::out_of_range&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	SccResult<int> sccRes = findStronglyConnectedComponents(graph);
+	caught = false;
+	try {
+		(void)sccRes.getComponent(99);
 	} catch (const std::out_of_range&) {
 		caught = true;
 	}
@@ -277,7 +473,23 @@ void test02ExceptionsAndBoundaryCases() {
 	}
 	CHECK(caught);
 
-	std::cout << "\033[32m[OK]\033[0m Тест 02: Перехват исключений и граничные случаи\n";
+	caught = false;
+	try {
+		(void)generateRandomGraph(5, 5, 10, 1, 1);
+	} catch (const std::invalid_argument&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	caught = false;
+	try {
+		(void)generateRandomDag(5, 5, 10, 1, 1);
+	} catch (const std::invalid_argument&) {
+		caught = true;
+	}
+	CHECK(caught);
+
+	std::cout << "\033[32m[OK]\033[0m Тест 02: Перехват всех исключений и граничные случаи\n";
 }
 
 void test03RuleOfFiveAndStaticAssertions() {
@@ -289,6 +501,52 @@ void test03RuleOfFiveAndStaticAssertions() {
 	static_assert(std::is_nothrow_move_assignable_v<AdjacencyList<int, int>>, "AdjacencyList move assign must be noexcept");
 	static_assert(std::is_nothrow_move_constructible_v<DirectedGraph<int, int>>, "DirectedGraph move ctor must be noexcept");
 	static_assert(std::is_nothrow_move_assignable_v<DirectedGraph<int, int>>, "DirectedGraph move assign must be noexcept");
+	static_assert(std::is_nothrow_move_constructible_v<ShortestPathResult<int, int>>, "ShortestPathResult move ctor must be noexcept");
+	static_assert(std::is_nothrow_move_assignable_v<ShortestPathResult<int, int>>, "ShortestPathResult move assign must be noexcept");
+	static_assert(std::is_nothrow_move_constructible_v<SccResult<int>>, "SccResult move ctor must be noexcept");
+	static_assert(std::is_nothrow_move_assignable_v<SccResult<int>>, "SccResult move assign must be noexcept");
+	static_assert(std::is_nothrow_move_constructible_v<TopologicalSortResult<int>>, "TopologicalSortResult move ctor must be noexcept");
+	static_assert(std::is_nothrow_move_assignable_v<TopologicalSortResult<int>>, "TopologicalSortResult move assign must be noexcept");
+
+	DynamicArray<int> a1;
+	a1.pushBack(10);
+	a1.pushBack(20);
+	DynamicArray<int> aCopy(a1);
+	CHECK(aCopy.size() == 2 && aCopy[1] == 20);
+	DynamicArray<int>& aSelf = aCopy;
+	aCopy = aSelf;
+	CHECK(aCopy.size() == 2);
+	DynamicArray<int> aMoved(std::move(aCopy));
+	CHECK(aMoved.size() == 2 && aCopy.isEmpty());
+	aCopy.pushBack(99);
+	CHECK(aCopy.size() == 1 && aCopy[0] == 99);
+	DynamicArray<int>& aMoveSelf = aMoved;
+	aMoved = std::move(aMoveSelf);
+	CHECK(aMoved.size() == 2);
+
+	MinHeap<int> h1;
+	h1.push(30);
+	h1.push(10);
+	h1.push(20);
+	MinHeap<int> hCopy(h1);
+	CHECK(hCopy.size() == 3 && hCopy.peek() == 10);
+	MinHeap<int>& hSelf = hCopy;
+	hCopy = hSelf;
+	CHECK(hCopy.size() == 3 && hCopy.peek() == 10);
+	MinHeap<int> hAssigned;
+	hAssigned = h1;
+	CHECK(hAssigned.size() == 3 && hAssigned.extractMin() == 10);
+	CHECK(h1.size() == 3 && h1.peek() == 10);
+	MinHeap<int> hMoved(std::move(h1));
+	CHECK(hMoved.size() == 3 && h1.isEmpty());
+	h1.push(5);
+	CHECK(h1.size() == 1 && h1.peek() == 5);
+	MinHeap<int>& hMoveSelf = hMoved;
+	hMoved = std::move(hMoveSelf);
+	CHECK(hMoved.size() == 3);
+	MinHeap<int> hMoveAssign;
+	hMoveAssign = std::move(hMoved);
+	CHECK(hMoveAssign.size() == 3 && hMoved.isEmpty());
 
 	DirectedGraph<int, int> g1;
 	g1.addVertex(1);
@@ -333,15 +591,29 @@ void test03RuleOfFiveAndStaticAssertions() {
 	CHECK(gMoveAssign.vertexCount() == 3);
 	CHECK(gMoved.isEmpty());
 
-	std::cout << "\033[32m[OK]\033[0m Тест 03: Правило пяти, самоприсваивание и static_assert(noexcept)\n";
+	std::cout << "\033[32m[OK]\033[0m Тест 03: Правило пяти, самоприсваивание и static_assert(noexcept) для всех классов\n";
 }
 
 void test04MinimalContractAndDomainTypes() {
 	static_assert(!std::is_default_constructible_v<StrictKey>, "StrictKey must not be default constructible");
 	static_assert(!std::is_convertible_v<int, StrictKey>, "StrictKey ctor must be explicit");
+	static_assert(!std::is_copy_assignable_v<StrictKey>, "StrictKey must not be copy assignable");
+	static_assert(!std::is_move_assignable_v<StrictKey>, "StrictKey must not be move assignable");
 	static_assert(!std::is_default_constructible_v<Station>, "Station must not be default constructible");
+	static_assert(!std::is_convertible_v<int, Station>, "Station must not be implicitly convertible from int");
+	static_assert(std::is_constructible_v<Station, int, std::string>, "Station must be constructible from id and name");
 	static_assert(!std::is_default_constructible_v<TravelTime>, "TravelTime must not be default constructible");
 	static_assert(!std::is_convertible_v<int, TravelTime>, "TravelTime ctor must be explicit");
+
+	DynamicArray<StrictKey> strictArrBox;
+	strictArrBox.pushBack(StrictKey(10));
+	strictArrBox.pushBack(StrictKey(30));
+	strictArrBox.insertAt(1, StrictKey(20));
+	CHECK(strictArrBox.size() == 3);
+	CHECK(strictArrBox[0].get() == 10 && strictArrBox[1].get() == 20 && strictArrBox[2].get() == 30);
+	strictArrBox.removeAt(1);
+	CHECK(strictArrBox.size() == 2);
+	CHECK(strictArrBox[0].get() == 10 && strictArrBox[1].get() == 30);
 
 	DirectedGraph<StrictKey, TravelTime> strictGraph;
 	StrictKey k1(1);
@@ -359,10 +631,37 @@ void test04MinimalContractAndDomainTypes() {
 	CHECK(ossStrict.str().find("K1") != std::string::npos);
 	CHECK(ossStrict.str().find("\033[") == std::string::npos);
 
-	ShortestPathResult<StrictKey, TravelTime> strictPath = dijkstraHeap(strictGraph, k1, TravelTime(0));
-	CHECK(strictPath.isReachable(k3));
-	CHECK(strictPath.getDistance(k3).getTotalMinutes() == 65);
-	CHECK(strictPath.getPath(k3).size() == 3);
+	ShortestPathResult<StrictKey, TravelTime> strictHeap = dijkstraHeap(strictGraph, k1, TravelTime(0));
+	ShortestPathResult<StrictKey, TravelTime> strictArr = dijkstraArray(strictGraph, k1, TravelTime(0));
+	ShortestPathResult<StrictKey, TravelTime> strictBf = bellmanFord(strictGraph, k1, TravelTime(0));
+	CHECK(strictHeap.isReachable(k3));
+	CHECK(strictHeap.getDistance(k3).getTotalMinutes() == 65);
+	CHECK(strictArr.getDistance(k3).getTotalMinutes() == 65);
+	CHECK(strictBf.getDistance(k3).getTotalMinutes() == 65);
+	CHECK(strictHeap.getPath(k3).size() == 3);
+
+	SccResult<StrictKey> strictScc = findStronglyConnectedComponents(strictGraph);
+	CHECK(strictScc.componentCount() == 3);
+
+	TopologicalSortResult<StrictKey> strictTopo = topologicalSort(strictGraph);
+	CHECK(strictTopo.isDAG());
+	CHECK(strictTopo.order().size() == 3);
+
+	DirectedGraph<StrictKey, TravelTime> strictCopy(strictGraph);
+	CHECK(strictCopy.removeEdge(k1, k3));
+	CHECK(strictCopy.edgeCount() == 2);
+	CHECK(strictCopy.removeVertex(k2));
+	CHECK(strictCopy.vertexCount() == 2 && strictCopy.edgeCount() == 0);
+	DirectedGraph<StrictKey, TravelTime> strictMoved(std::move(strictCopy));
+	CHECK(strictMoved.vertexCount() == 2 && strictCopy.isEmpty());
+
+	std::ostringstream ossNegTime;
+	ossNegTime << TravelTime(-75);
+	CHECK(ossNegTime.str() == "-1ч 15м");
+
+	std::ostringstream ossMinTime;
+	ossMinTime << TravelTime(INT_MIN);
+	CHECK(ossMinTime.str().find("-") == 0);
 
 	DirectedGraph<Station, TravelTime> network;
 	Station s1(10, "Киевская");
@@ -390,7 +689,7 @@ void test04MinimalContractAndDomainTypes() {
 	CHECK(ossPath.str().find("\033[") == std::string::npos);
 	CHECK(ossPath.str().find("0ч 30м") != std::string::npos);
 
-	std::cout << "\033[32m[OK]\033[0m Тест 04: Минимальный контракт на T, прикладные типы и вывод без ANSI-кодов\n";
+	std::cout << "\033[32m[OK]\033[0m Тест 04: Минимальный контракт на T (без operator= и ==), прикладные типы и вывод\n";
 }
 
 void test05ShortestPathsAlgorithms() {
@@ -446,11 +745,20 @@ void test05ShortestPathsAlgorithms() {
 	ShortestPathResult<int, double> rNeg = bellmanFord(gNeg, 1, 0.0);
 	CHECK(!rNeg.hasNegativeCycle());
 	CHECK(rNeg.isReachable(3));
-	CHECK(rNeg.getDistance(3) == 1.0);
+	CHECK(std::fabs(rNeg.getDistance(3) - 1.0) < 1e-9);
 	CHECK(!rNeg.isReachable(4));
 
 	ShortestPathResult<int, double> rNegCycle = bellmanFord(gNeg, 4, 0.0);
 	CHECK(rNegCycle.hasNegativeCycle());
+
+	DirectedGraph<int, int> singleNegLoop;
+	singleNegLoop.addVertex(1);
+	singleNegLoop.addEdge(1, 1, -3);
+	ShortestPathResult<int, int> rSingleNeg = bellmanFord(singleNegLoop, 1);
+	CHECK(rSingleNeg.hasNegativeCycle());
+	std::ostringstream ossNegCycle;
+	rSingleNeg.print(ossNegCycle);
+	CHECK(ossNegCycle.str().find("\033[") == std::string::npos);
 
 	std::cout << "\033[32m[OK]\033[0m Тест 05: Кратчайшие пути (Дейкстра куча/массив, Беллман-Форд, отрицательные веса)\n";
 }
@@ -459,6 +767,9 @@ void test06StronglyConnectedComponents() {
 	DirectedGraph<int, int> empty;
 	SccResult<int> emptyRes = findStronglyConnectedComponents(empty);
 	CHECK(emptyRes.componentCount() == 0);
+	std::ostringstream ossEmptyScc;
+	emptyRes.print(ossEmptyScc);
+	CHECK(ossEmptyScc.str().find("\033[") == std::string::npos);
 
 	DirectedGraph<int, int> g;
 	for (int i = 1; i <= 8; ++i) {
@@ -496,6 +807,9 @@ void test07TopologicalSort() {
 	TopologicalSortResult<int> emptyRes = topologicalSort(empty);
 	CHECK(emptyRes.isDAG());
 	CHECK(emptyRes.order().isEmpty());
+	std::ostringstream ossEmptyTopo;
+	emptyRes.print(ossEmptyTopo);
+	CHECK(ossEmptyTopo.str().find("\033[") == std::string::npos);
 
 	DirectedGraph<int, int> selfLoop;
 	selfLoop.addVertex(1);
@@ -570,6 +884,31 @@ bool isReachableBfs(const DirectedGraph<int, int>& g, int start, int target) {
 }
 
 void test08StressInvariants() {
+	DirectedGraph<int, int> zeroGraph = generateRandomGraph(0, 10, 1, 10, 7);
+	CHECK(zeroGraph.isEmpty() && zeroGraph.vertexCount() == 0 && zeroGraph.edgeCount() == 0);
+	DirectedGraph<int, int> zeroDag = generateRandomDag(0, 10, 1, 10, 7);
+	CHECK(zeroDag.isEmpty() && zeroDag.vertexCount() == 0 && zeroDag.edgeCount() == 0);
+	DirectedGraph<int, int> noEdgeGraph = generateRandomGraph(4, 0, 1, 10, 7);
+	CHECK(noEdgeGraph.vertexCount() == 4 && noEdgeGraph.edgeCount() == 0);
+	DirectedGraph<int, int> clampedGraph = generateRandomGraph(5, 1000, 1, 10, 7);
+	CHECK(clampedGraph.vertexCount() == 5 && clampedGraph.edgeCount() == 20);
+	DirectedGraph<int, int> clampedDag = generateRandomDag(5, 1000, 1, 10, 7);
+	CHECK(clampedDag.vertexCount() == 5 && clampedDag.edgeCount() == 10);
+	CHECK(topologicalSort(clampedDag).isDAG());
+
+	MinHeap<int> stressHeap;
+	std::mt19937 heapRng(42);
+	std::uniform_int_distribution<int> valDist(-1000, 1000);
+	for (int i = 0; i < 300; ++i) {
+		stressHeap.push(valDist(heapRng));
+	}
+	int prevVal = stressHeap.extractMin();
+	while (!stressHeap.isEmpty()) {
+		int curVal = stressHeap.extractMin();
+		CHECK(prevVal <= curVal);
+		prevVal = curVal;
+	}
+
 	for (unsigned int seed = 1; seed <= 12; ++seed) {
 		std::size_t n = 25;
 		std::size_t m = 80;
@@ -587,16 +926,20 @@ void test08StressInvariants() {
 				CHECK(dist == rArr.getDistance(v));
 				CHECK(dist == rBf.getDistance(v));
 
-				DynamicArray<int> path = rHeap.getPath(v);
-				CHECK(!path.isEmpty());
-				CHECK(path.front() == 0);
-				CHECK(path.back() == v);
-				int sum = 0;
-				for (std::size_t i = 0; i + 1 < path.size(); ++i) {
-					CHECK(g.hasEdge(path[i], path[i + 1]));
-					sum += g.getEdgeWeight(path[i], path[i + 1]);
-				}
-				CHECK(sum == dist);
+				auto verifyPath = [&](const DynamicArray<int>& p) {
+					CHECK(!p.isEmpty());
+					CHECK(p.front() == 0);
+					CHECK(p.back() == v);
+					int sum = 0;
+					for (std::size_t i = 0; i + 1 < p.size(); ++i) {
+						CHECK(g.hasEdge(p[i], p[i + 1]));
+						sum += g.getEdgeWeight(p[i], p[i + 1]);
+					}
+					CHECK(sum == dist);
+				};
+				verifyPath(rHeap.getPath(v));
+				verifyPath(rArr.getPath(v));
+				verifyPath(rBf.getPath(v));
 			}
 		}
 
@@ -650,7 +993,7 @@ void test08StressInvariants() {
 		});
 	}
 
-	std::cout << "\033[32m[OK]\033[0m Тест 08: Стресс-тест инвариантов (кратчайшие пути, КСС и топологический порядок)\n";
+	std::cout << "\033[32m[OK]\033[0m Тест 08: Стресс-тест инвариантов (куча, кратчайшие пути, КСС и топологический порядок)\n";
 }
 
 void test09MemoryTrackerAndExceptionSafety() {
@@ -659,11 +1002,11 @@ void test09MemoryTrackerAndExceptionSafety() {
 
 	{
 		DynamicArray<MemoryTracker> arr;
-		for (int i = 0; i < 10; ++i) {
+		for (int i = 0; i < 8; ++i) {
 			arr.pushBack(MemoryTracker(i));
 		}
 		int beforeFail = MemoryTracker::activeCount;
-		CHECK(beforeFail == 10);
+		CHECK(beforeFail == 8);
 
 		MemoryTracker::resetCounters(5);
 		bool caught = false;
@@ -675,57 +1018,205 @@ void test09MemoryTrackerAndExceptionSafety() {
 		}
 		CHECK(caught);
 		CHECK(MemoryTracker::activeCount == beforeFail);
-		CHECK(arr.size() == 10);
-		CHECK(arr[0].getId() == 0);
-		CHECK(arr[9].getId() == 9);
+		CHECK(arr.size() == 8 && arr[0].getId() == 0 && arr[7].getId() == 7);
+
+		DynamicArray<MemoryTracker> targetArr;
+		MemoryTracker::resetCounters(-1);
+		targetArr.pushBack(MemoryTracker(42));
+		int aliveArrPair = MemoryTracker::activeCount;
+		CHECK(aliveArrPair == 9);
+		MemoryTracker::resetCounters(4);
+		caught = false;
+		try {
+			targetArr = arr;
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveArrPair);
+		CHECK(targetArr.size() == 1 && targetArr[0].getId() == 42);
+		targetArr.clear();
+		CHECK(MemoryTracker::activeCount == beforeFail);
+
+		MemoryTracker::resetCounters(1);
+		caught = false;
+		try {
+			MemoryTracker extra(99);
+			arr.pushBack(extra);
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == beforeFail);
+		CHECK(arr.size() == 8);
+
+		MemoryTracker::resetCounters(1);
+		caught = false;
+		try {
+			MemoryTracker mid(55);
+			arr.insertAt(3, mid);
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == beforeFail);
+		CHECK(arr.size() == 8);
 	}
+	MemoryTracker::resetCounters(-1);
 	CHECK(MemoryTracker::activeCount == 0);
 
-	MemoryTracker::resetCounters(-1);
 	{
 		MinHeap<MemoryTracker> heap;
 		for (int i = 10; i >= 1; --i) {
 			heap.push(MemoryTracker(i));
 		}
-		CHECK(heap.size() == 10);
-		CHECK(heap.peek().getId() == 1);
-		while (!heap.isEmpty()) {
-			(void)heap.extractMin();
-		}
-	}
-	CHECK(MemoryTracker::activeCount == 0);
-
-	MemoryTracker::resetCounters(-1);
-	{
-		DirectedGraph<MemoryTracker, int> g;
-		for (int i = 0; i < 6; ++i) {
-			g.addVertex(MemoryTracker(i));
-		}
-		g.addEdge(MemoryTracker(0), MemoryTracker(1), 5);
-		g.addEdge(MemoryTracker(1), MemoryTracker(2), 7);
-		g.addEdge(MemoryTracker(2), MemoryTracker(3), 9);
-
-		int aliveBefore = MemoryTracker::activeCount;
-		CHECK(aliveBefore == 6);
+		int aliveHeap = MemoryTracker::activeCount;
+		CHECK(aliveHeap == 10);
 
 		MemoryTracker::resetCounters(4);
 		bool caught = false;
 		try {
-			DirectedGraph<MemoryTracker, int> gCopy(g);
+			MinHeap<MemoryTracker> copyHeap(heap);
+			(void)copyHeap;
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveHeap);
+		CHECK(heap.size() == 10 && heap.peek().getId() == 1);
+
+		MinHeap<MemoryTracker> targetHeap;
+		MemoryTracker::resetCounters(-1);
+		targetHeap.push(MemoryTracker(77));
+		int aliveBothHeaps = MemoryTracker::activeCount;
+		CHECK(aliveBothHeaps == 11);
+
+		MemoryTracker::resetCounters(3);
+		caught = false;
+		try {
+			targetHeap = heap;
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveBothHeaps);
+		CHECK(targetHeap.size() == 1 && targetHeap.peek().getId() == 77);
+
+		MemoryTracker::resetCounters(1);
+		caught = false;
+		try {
+			MemoryTracker extraHeapItem(0);
+			heap.push(extraHeapItem);
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveBothHeaps);
+		CHECK(heap.size() == 10 && heap.peek().getId() == 1);
+
+		MemoryTracker::resetCounters(-1);
+		while (!heap.isEmpty()) {
+			(void)heap.extractMin();
+		}
+	}
+	MemoryTracker::resetCounters(-1);
+	CHECK(MemoryTracker::activeCount == 0);
+
+	{
+		AdjacencyList<MemoryTracker, MemoryTracker> storage;
+		for (int i = 0; i < 5; ++i) {
+			storage.addVertex(MemoryTracker(i));
+		}
+		storage.addEdge(MemoryTracker(0), MemoryTracker(1), MemoryTracker(10));
+		storage.addEdge(MemoryTracker(1), MemoryTracker(2), MemoryTracker(20));
+		int aliveStorage = MemoryTracker::activeCount;
+		CHECK(aliveStorage == 7);
+
+		MemoryTracker::resetCounters(4);
+		bool caught = false;
+		try {
+			AdjacencyList<MemoryTracker, MemoryTracker> copyStorage(storage);
+			(void)copyStorage;
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveStorage);
+		CHECK(storage.vertexCount() == 5 && storage.edgeCount() == 2);
+
+		AdjacencyList<MemoryTracker, MemoryTracker> targetStorage;
+		MemoryTracker::resetCounters(-1);
+		targetStorage.addVertex(MemoryTracker(88));
+		int aliveStoragePair = MemoryTracker::activeCount;
+		CHECK(aliveStoragePair == 8);
+		MemoryTracker::resetCounters(3);
+		caught = false;
+		try {
+			targetStorage = storage;
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveStoragePair);
+		CHECK(targetStorage.vertexCount() == 1 && targetStorage.hasVertex(MemoryTracker(88)));
+		targetStorage.clear();
+		CHECK(MemoryTracker::activeCount == aliveStorage);
+
+		MemoryTracker::resetCounters(3);
+		caught = false;
+		try {
+			storage.removeVertex(MemoryTracker(2));
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveStorage);
+		CHECK(storage.vertexCount() == 5 && storage.edgeCount() == 2);
+
+		MemoryTracker::resetCounters(1);
+		caught = false;
+		try {
+			MemoryTracker newWeight(500);
+			storage.updateEdgeWeight(MemoryTracker(0), MemoryTracker(1), newWeight);
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveStorage);
+		CHECK(storage.getEdgeWeight(MemoryTracker(0), MemoryTracker(1)).getId() == 10);
+	}
+	MemoryTracker::resetCounters(-1);
+	CHECK(MemoryTracker::activeCount == 0);
+
+	{
+		DirectedGraph<MemoryTracker, MemoryTracker> g;
+		for (int i = 0; i < 6; ++i) {
+			g.addVertex(MemoryTracker(i));
+		}
+		g.addEdge(MemoryTracker(0), MemoryTracker(1), MemoryTracker(5));
+		g.addEdge(MemoryTracker(1), MemoryTracker(2), MemoryTracker(7));
+		g.addEdge(MemoryTracker(2), MemoryTracker(3), MemoryTracker(9));
+
+		int aliveBefore = MemoryTracker::activeCount;
+		CHECK(aliveBefore == 9);
+
+		MemoryTracker::resetCounters(4);
+		bool caught = false;
+		try {
+			DirectedGraph<MemoryTracker, MemoryTracker> gCopy(g);
 			(void)gCopy;
 		} catch (const std::runtime_error&) {
 			caught = true;
 		}
 		CHECK(caught);
 		CHECK(MemoryTracker::activeCount == aliveBefore);
-		CHECK(g.vertexCount() == 6);
-		CHECK(g.edgeCount() == 3);
+		CHECK(g.vertexCount() == 6 && g.edgeCount() == 3);
 
-		DirectedGraph<MemoryTracker, int> target;
+		DirectedGraph<MemoryTracker, MemoryTracker> target;
 		MemoryTracker::resetCounters(-1);
 		target.addVertex(MemoryTracker(99));
 		int aliveWithTarget = MemoryTracker::activeCount;
-		CHECK(aliveWithTarget == 7);
+		CHECK(aliveWithTarget == 10);
 
 		MemoryTracker::resetCounters(3);
 		caught = false;
@@ -738,11 +1229,35 @@ void test09MemoryTrackerAndExceptionSafety() {
 		CHECK(MemoryTracker::activeCount == aliveWithTarget);
 		CHECK(target.vertexCount() == 1);
 		CHECK(target.hasVertex(MemoryTracker(99)));
+
+		MemoryTracker::resetCounters(1);
+		caught = false;
+		try {
+			MemoryTracker newV(50);
+			g.addVertex(newV);
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveWithTarget);
+		CHECK(g.vertexCount() == 6 && !g.hasVertex(MemoryTracker(50)));
+
+		MemoryTracker::resetCounters(1);
+		caught = false;
+		try {
+			MemoryTracker newW(777);
+			g.addEdge(MemoryTracker(0), MemoryTracker(5), newW);
+		} catch (const std::runtime_error&) {
+			caught = true;
+		}
+		CHECK(caught);
+		CHECK(MemoryTracker::activeCount == aliveWithTarget);
+		CHECK(g.edgeCount() == 3 && !g.hasEdge(MemoryTracker(0), MemoryTracker(5)));
 	}
 	MemoryTracker::resetCounters(-1);
 	CHECK(MemoryTracker::activeCount == 0);
 
-	std::cout << "\033[32m[OK]\033[0m Тест 09: MemoryTracker, 0 утечек и строгая гарантия при исключениях\n";
+	std::cout << "\033[32m[OK]\033[0m Тест 09: MemoryTracker, 0 утечек и строгая гарантия при исключениях для всех владельцев\n";
 }
 
 }

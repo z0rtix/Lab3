@@ -1,7 +1,6 @@
 #ifndef DOMAIN_TYPES_HPP
 #define DOMAIN_TYPES_HPP
 
-#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -74,13 +73,13 @@ class TravelTime {
 };
 
 inline std::ostream& operator<<(std::ostream& os, const TravelTime& time) {
-	int total = time.getTotalMinutes();
+	long long total = time.getTotalMinutes();
 	if (total < 0) {
 		os << "-";
 		total = -total;
 	}
-	int hours = total / 60;
-	int mins = total % 60;
+	long long hours = total / 60;
+	long long mins = total % 60;
 	os << hours << "ч ";
 	if (mins < 10) {
 		os << "0";

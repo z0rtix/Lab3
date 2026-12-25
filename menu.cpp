@@ -3,6 +3,7 @@
 #include <chrono>
 #include <climits>
 #include <cstddef>
+#include <exception>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -22,6 +23,7 @@ bool readInt(const std::string& prompt, int& outValue) {
 		std::cout << prompt;
 		std::string line;
 		if (!std::getline(std::cin, line)) {
+			std::cout << "\n\033[33mВвод завершён. Выход.\033[0m\n";
 			return false;
 		}
 		std::istringstream iss(line);
@@ -114,7 +116,6 @@ void runMenu() {
 		printMenuHeader(graph);
 		int choice = -1;
 		if (!readInt("Выберите пункт меню: ", choice)) {
-			std::cout << "\n\033[33mВходной поток закрыт. Выход.\033[0m\n";
 			return;
 		}
 
@@ -212,11 +213,11 @@ void runMenu() {
 					std::cout << "\033[31mЧисло вершин должно быть от 0 до 5000.\033[0m\n";
 					continue;
 				}
-				if (!readInt("Число дуг (>= 0): ", eCount)) {
+				if (!readInt("Число дуг (0..100000): ", eCount)) {
 					return;
 				}
-				if (eCount < 0) {
-					std::cout << "\033[31mЧисло дуг не может быть отрицательным.\033[0m\n";
+				if (eCount < 0 || eCount > 100000) {
+					std::cout << "\033[31mЧисло дуг должно быть от 0 до 100000.\033[0m\n";
 					continue;
 				}
 				if (!readInt("Минимальный вес дуги: ", minW)) {
@@ -225,7 +226,7 @@ void runMenu() {
 				if (!readInt("Максимальный вес дуги: ", maxW)) {
 					return;
 				}
-				if (!readInt("Seed генератора: ", seed)) {
+				if (!readInt("Начальное зерно генератора: ", seed)) {
 					return;
 				}
 				if (mode == 1) {
@@ -257,25 +258,70 @@ void runMenu() {
 				}
 				int algo = 0;
 				int start = 0;
-				if (!readInt("Алгоритм (1 — Дейкстра/куча, 2 — Дейкстра/массив, 3 — Беллман-Форд): ", algo)) {
+				if (!readInt("Режим (1 — Дейкстра/куча, 2 — Дейкстра/массив, 3 — Беллман-Форд, 4 — сравнить все): ", algo)) {
 					return;
 				}
-				if (algo < 1 || algo > 3) {
+				if (algo < 1 || algo > 4) {
 					std::cout << "\033[31mНеверный выбор алгоритма.\033[0m\n";
 					continue;
 				}
 				if (!readInt("Стартовая вершина: ", start)) {
 					return;
 				}
-				auto t0 = std::chrono::steady_clock::now();
-				ShortestPathResult<int, int> res =
-					(algo == 1) ? dijkstraHeap(graph, start)
-					: (algo == 2) ? dijkstraArray(graph, start)
-					: bellmanFord(graph, start);
-				auto t1 = std::chrono::steady_clock::now();
-				double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-				res.print(std::cout);
-				std::cout << "\033[36mВремя выполнения: \033[32m" << ms << " мс\033[0m\n";
+				if (algo == 4) {
+					auto t0 = std::chrono::steady_clock::now();
+					ShortestPathResult<int, int> rHeap = dijkstraHeap(graph, start);
+					auto t1 = std::chrono::steady_clock::now();
+					ShortestPathResult<int, int> rArr = dijkstraArray(graph, start);
+					auto t2 = std::chrono::steady_clock::now();
+					ShortestPathResult<int, int> rBf = bellmanFord(graph, start);
+					auto t3 = std::chrono::steady_clock::now();
+
+					double heapMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+					double arrMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+					double bfMs = std::chrono::duration<double, std::milli>(t3 - t2).count();
+
+					bool allMatch = !rBf.hasNegativeCycle();
+					if (allMatch) {
+						graph.forEachVertex([&](const int& v) {
+							if (!allMatch) {
+								return;
+							}
+							bool reachH = rHeap.isReachable(v);
+							if (reachH != rArr.isReachable(v) || reachH != rBf.isReachable(v)) {
+								allMatch = false;
+								return;
+							}
+							if (reachH) {
+								int d = rHeap.getDistance(v);
+								if (d != rArr.getDistance(v) || d != rBf.getDistance(v)) {
+									allMatch = false;
+								}
+							}
+						});
+					}
+
+					rHeap.print(std::cout);
+					std::cout << "\033[36mСравнение времени на текущем графе:\033[0m\n";
+					std::cout << "  Дейкстра (куча):   \033[32m" << heapMs << " мс\033[0m\n";
+					std::cout << "  Дейкстра (массив): \033[32m" << arrMs << " мс\033[0m\n";
+					std::cout << "  Беллман-Форд:      \033[32m" << bfMs << " мс\033[0m\n";
+					if (allMatch) {
+						std::cout << "\033[32mПроверка консистентности: результаты всех 3 алгоритмов совпали.\033[0m\n";
+					} else {
+						std::cout << "\033[31mОшибка консистентности: результаты алгоритмов разошлись.\033[0m\n";
+					}
+				} else {
+					auto t0 = std::chrono::steady_clock::now();
+					ShortestPathResult<int, int> res =
+						(algo == 1) ? dijkstraHeap(graph, start)
+						: (algo == 2) ? dijkstraArray(graph, start)
+						: bellmanFord(graph, start);
+					auto t1 = std::chrono::steady_clock::now();
+					double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+					res.print(std::cout);
+					std::cout << "\033[36mВремя выполнения: \033[32m" << ms << " мс\033[0m\n";
+				}
 			} else if (choice == 10) {
 				auto t0 = std::chrono::steady_clock::now();
 				SccResult<int> res = findStronglyConnectedComponents(graph);

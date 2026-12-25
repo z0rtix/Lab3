@@ -87,6 +87,10 @@ class DirectedGraph {
 			storage.updateEdgeWeight(from, to, weight);
 		}
 
+		void updateEdgeWeight(const TVertex& from, const TVertex& to, TWeight&& weight) {
+			storage.updateEdgeWeight(from, to, std::move(weight));
+		}
+
 		bool removeEdge(const TVertex& from, const TVertex& to) {
 			return storage.removeEdge(from, to);
 		}

@@ -12,6 +12,8 @@
 
 namespace detail {
 
+struct ResultFactory;
+
 template <typename TVertex>
 bool verticesEqual(const TVertex& a, const TVertex& b) {
 	return !(a < b) && !(b < a);
@@ -147,7 +149,7 @@ struct HeapNode {
 
 template <typename TVertex, typename TWeight>
 class ShortestPathResult {
-	public:
+	private:
 		struct Entry {
 			TVertex vertex;
 			bool reachable;
@@ -168,11 +170,22 @@ class ShortestPathResult {
 				parentIndex(parentIdx) {}
 		};
 
-	private:
 		TVertex source;
 		std::size_t sourceIdx;
 		bool negativeCycleFlag;
 		DynamicArray<Entry> entries;
+
+		friend struct detail::ResultFactory;
+
+		ShortestPathResult(
+			const TVertex& src,
+			std::size_t srcIndex,
+			bool hasNegCycle,
+			DynamicArray<Entry>&& resultEntries
+		) : source(src),
+			sourceIdx(srcIndex),
+			negativeCycleFlag(hasNegCycle),
+			entries(std::move(resultEntries)) {}
 
 		bool findEntryIndex(const TVertex& target, std::size_t& outIndex) const {
 			std::size_t left = 0;
@@ -216,16 +229,6 @@ class ShortestPathResult {
 		}
 
 	public:
-		ShortestPathResult(
-			const TVertex& src,
-			std::size_t srcIndex,
-			bool hasNegCycle,
-			DynamicArray<Entry>&& resultEntries
-		) : source(src),
-			sourceIdx(srcIndex),
-			negativeCycleFlag(hasNegCycle),
-			entries(std::move(resultEntries)) {}
-
 		const TVertex& sourceVertex() const noexcept {
 			return source;
 		}
@@ -308,41 +311,193 @@ class ShortestPathResult {
 		}
 };
 
+template <typename TVertex>
+class SccResult {
+	private:
+		DynamicArray<DynamicArray<TVertex>> components;
+
+		friend struct detail::ResultFactory;
+
+		explicit SccResult(DynamicArray<DynamicArray<TVertex>>&& comps)
+			: components(std::move(comps)) {}
+
+	public:
+		std::size_t componentCount() const noexcept {
+			return components.size();
+		}
+
+		const DynamicArray<TVertex>& getComponent(std::size_t index) const {
+			return components.at(index);
+		}
+
+		bool sameComponent(const TVertex& a, const TVertex& b) const {
+			for (std::size_t i = 0; i < components.size(); ++i) {
+				bool foundA = false;
+				bool foundB = false;
+				for (std::size_t j = 0; j < components[i].size(); ++j) {
+					if (detail::verticesEqual(components[i][j], a)) {
+						foundA = true;
+					}
+					if (detail::verticesEqual(components[i][j], b)) {
+						foundB = true;
+					}
+				}
+				if (foundA && foundB) {
+					return true;
+				}
+				if (foundA || foundB) {
+					return false;
+				}
+			}
+			return false;
+		}
+
+		void print(std::ostream& os = std::cout) const {
+			bool useColor = (&os == &std::cout);
+			const char* cyan = useColor ? "\033[36m" : "";
+			const char* green = useColor ? "\033[32m" : "";
+			const char* yellow = useColor ? "\033[33m" : "";
+			const char* reset = useColor ? "\033[0m" : "";
+
+			os << cyan << "Компоненты сильной связности" << reset
+				<< " (всего: " << green << components.size() << reset << "):\n";
+			if (components.isEmpty()) {
+				os << yellow << "  (граф пуст)" << reset << "\n";
+				return;
+			}
+			for (std::size_t i = 0; i < components.size(); ++i) {
+				os << "  КСС #" << (i + 1) << ": { ";
+				for (std::size_t j = 0; j < components[i].size(); ++j) {
+					if (j > 0) {
+						os << ", ";
+					}
+					os << green << components[i][j] << reset;
+				}
+				os << " }\n";
+			}
+		}
+};
+
+template <typename TVertex>
+class TopologicalSortResult {
+	private:
+		bool acyclicFlag;
+		DynamicArray<TVertex> sortedVertices;
+
+		friend struct detail::ResultFactory;
+
+		TopologicalSortResult(bool isAcyclic, DynamicArray<TVertex>&& order)
+			: acyclicFlag(isAcyclic), sortedVertices(std::move(order)) {}
+
+	public:
+		bool isDAG() const noexcept {
+			return acyclicFlag;
+		}
+
+		const DynamicArray<TVertex>& order() const noexcept {
+			return sortedVertices;
+		}
+
+		void print(std::ostream& os = std::cout) const {
+			bool useColor = (&os == &std::cout);
+			const char* cyan = useColor ? "\033[36m" : "";
+			const char* green = useColor ? "\033[32m" : "";
+			const char* red = useColor ? "\033[31m" : "";
+			const char* yellow = useColor ? "\033[33m" : "";
+			const char* reset = useColor ? "\033[0m" : "";
+
+			os << cyan << "Топологическое упорядочение" << reset << ":\n";
+			if (!acyclicFlag) {
+				os << red << "  Граф содержит цикл. Топологический порядок не существует."
+					<< reset << "\n";
+				return;
+			}
+			if (sortedVertices.isEmpty()) {
+				os << yellow << "  (граф пуст)" << reset << "\n";
+				return;
+			}
+			os << "  ";
+			for (std::size_t i = 0; i < sortedVertices.size(); ++i) {
+				if (i > 0) {
+					os << " -> ";
+				}
+				os << green << sortedVertices[i] << reset;
+			}
+			os << "\n";
+		}
+};
+
 namespace detail {
 
-template <typename TVertex, typename TWeight>
-ShortestPathResult<TVertex, TWeight> buildShortestPathResult(
-	const IndexedGraph<TVertex, TWeight>& indexed,
-	std::size_t sourceIdx,
-	const DynamicArray<bool>& hasDist,
-	const DynamicArray<TWeight>& dist,
-	const DynamicArray<bool>& hasParent,
-	const DynamicArray<std::size_t>& parent,
-	const TWeight& zeroWeight
-) {
-	std::size_t n = indexed.vertices.size();
-	DynamicArray<typename ShortestPathResult<TVertex, TWeight>::Entry> entries;
-	entries.reserve(n);
+struct ResultFactory {
+	template <typename TVertex, typename TWeight>
+	static ShortestPathResult<TVertex, TWeight> buildShortestPath(
+		const IndexedGraph<TVertex, TWeight>& indexed,
+		std::size_t sourceIdx,
+		const DynamicArray<bool>& hasDist,
+		const DynamicArray<TWeight>& dist,
+		const DynamicArray<bool>& hasParent,
+		const DynamicArray<std::size_t>& parent,
+		const TWeight& zeroWeight
+	) {
+		using Entry = typename ShortestPathResult<TVertex, TWeight>::Entry;
+		std::size_t n = indexed.vertices.size();
+		DynamicArray<Entry> entries;
+		entries.reserve(n);
 
-	for (std::size_t i = 0; i < n; ++i) {
-		entries.pushBack(
-			typename ShortestPathResult<TVertex, TWeight>::Entry(
-				*indexed.vertices[i],
-				hasDist[i],
-				hasDist[i] ? dist[i] : zeroWeight,
-				hasDist[i] ? hasParent[i] : false,
-				hasDist[i] ? parent[i] : 0
-			)
+		for (std::size_t i = 0; i < n; ++i) {
+			entries.pushBack(
+				Entry(
+					*indexed.vertices[i],
+					hasDist[i],
+					hasDist[i] ? dist[i] : zeroWeight,
+					hasDist[i] ? hasParent[i] : false,
+					hasDist[i] ? parent[i] : 0
+				)
+			);
+		}
+
+		return ShortestPathResult<TVertex, TWeight>(
+			*indexed.vertices[sourceIdx],
+			sourceIdx,
+			false,
+			std::move(entries)
 		);
 	}
 
-	return ShortestPathResult<TVertex, TWeight>(
-		*indexed.vertices[sourceIdx],
-		sourceIdx,
-		false,
-		std::move(entries)
-	);
-}
+	template <typename TVertex, typename TWeight>
+	static ShortestPathResult<TVertex, TWeight> buildNegativeCycle(
+		const IndexedGraph<TVertex, TWeight>& indexed,
+		std::size_t sourceIdx,
+		const TWeight& zeroWeight
+	) {
+		using Entry = typename ShortestPathResult<TVertex, TWeight>::Entry;
+		std::size_t n = indexed.vertices.size();
+		DynamicArray<Entry> entries;
+		entries.reserve(n);
+
+		for (std::size_t i = 0; i < n; ++i) {
+			entries.pushBack(Entry(*indexed.vertices[i], false, zeroWeight, false, 0));
+		}
+
+		return ShortestPathResult<TVertex, TWeight>(
+			*indexed.vertices[sourceIdx],
+			sourceIdx,
+			true,
+			std::move(entries)
+		);
+	}
+
+	template <typename TVertex>
+	static SccResult<TVertex> buildScc(DynamicArray<DynamicArray<TVertex>>&& comps) {
+		return SccResult<TVertex>(std::move(comps));
+	}
+
+	template <typename TVertex>
+	static TopologicalSortResult<TVertex> buildTopo(bool isAcyclic, DynamicArray<TVertex>&& order) {
+		return TopologicalSortResult<TVertex>(isAcyclic, std::move(order));
+	}
+};
 
 template <typename TVertex, typename TWeight>
 void validateNonNegativeWeights(
@@ -395,6 +550,9 @@ ShortestPathResult<TVertex, TWeight> dijkstraHeap(
 		const auto& edges = indexed.adj[u];
 		for (std::size_t i = 0; i < edges.size(); ++i) {
 			std::size_t v = edges[i].to;
+			if (visited[v]) {
+				continue;
+			}
 			TWeight candidate = dist[u] + *edges[i].weight;
 			if (!hasDist[v] || candidate < dist[v]) {
 				hasDist[v] = true;
@@ -406,7 +564,7 @@ ShortestPathResult<TVertex, TWeight> dijkstraHeap(
 		}
 	}
 
-	return detail::buildShortestPathResult(
+	return detail::ResultFactory::buildShortestPath(
 		indexed,
 		sourceIdx,
 		hasDist,
@@ -471,7 +629,7 @@ ShortestPathResult<TVertex, TWeight> dijkstraArray(
 		}
 	}
 
-	return detail::buildShortestPathResult(
+	return detail::ResultFactory::buildShortestPath(
 		indexed,
 		sourceIdx,
 		hasDist,
@@ -543,28 +701,10 @@ ShortestPathResult<TVertex, TWeight> bellmanFord(
 	}
 
 	if (hasNegCycle) {
-		DynamicArray<typename ShortestPathResult<TVertex, TWeight>::Entry> entries;
-		entries.reserve(n);
-		for (std::size_t i = 0; i < n; ++i) {
-			entries.pushBack(
-				typename ShortestPathResult<TVertex, TWeight>::Entry(
-					*indexed.vertices[i],
-					false,
-					zeroWeight,
-					false,
-					0
-				)
-			);
-		}
-		return ShortestPathResult<TVertex, TWeight>(
-			*indexed.vertices[sourceIdx],
-			sourceIdx,
-			true,
-			std::move(entries)
-		);
+		return detail::ResultFactory::buildNegativeCycle(indexed, sourceIdx, zeroWeight);
 	}
 
-	return detail::buildShortestPathResult(
+	return detail::ResultFactory::buildShortestPath(
 		indexed,
 		sourceIdx,
 		hasDist,
@@ -574,71 +714,6 @@ ShortestPathResult<TVertex, TWeight> bellmanFord(
 		zeroWeight
 	);
 }
-
-template <typename TVertex>
-class SccResult {
-	private:
-		DynamicArray<DynamicArray<TVertex>> components;
-
-	public:
-		explicit SccResult(DynamicArray<DynamicArray<TVertex>>&& comps)
-			: components(std::move(comps)) {}
-
-		std::size_t componentCount() const noexcept {
-			return components.size();
-		}
-
-		const DynamicArray<TVertex>& getComponent(std::size_t index) const {
-			return components.at(index);
-		}
-
-		bool sameComponent(const TVertex& a, const TVertex& b) const {
-			for (std::size_t i = 0; i < components.size(); ++i) {
-				bool foundA = false;
-				bool foundB = false;
-				for (std::size_t j = 0; j < components[i].size(); ++j) {
-					if (detail::verticesEqual(components[i][j], a)) {
-						foundA = true;
-					}
-					if (detail::verticesEqual(components[i][j], b)) {
-						foundB = true;
-					}
-				}
-				if (foundA && foundB) {
-					return true;
-				}
-				if (foundA || foundB) {
-					return false;
-				}
-			}
-			return false;
-		}
-
-		void print(std::ostream& os = std::cout) const {
-			bool useColor = (&os == &std::cout);
-			const char* cyan = useColor ? "\033[36m" : "";
-			const char* green = useColor ? "\033[32m" : "";
-			const char* yellow = useColor ? "\033[33m" : "";
-			const char* reset = useColor ? "\033[0m" : "";
-
-			os << cyan << "Компоненты сильной связности" << reset
-				<< " (всего: " << green << components.size() << reset << "):\n";
-			if (components.isEmpty()) {
-				os << yellow << "  (граф пуст)" << reset << "\n";
-				return;
-			}
-			for (std::size_t i = 0; i < components.size(); ++i) {
-				os << "  КСС #" << (i + 1) << ": { ";
-				for (std::size_t j = 0; j < components[i].size(); ++j) {
-					if (j > 0) {
-						os << ", ";
-					}
-					os << green << components[i][j] << reset;
-				}
-				os << " }\n";
-			}
-		}
-};
 
 template <typename TVertex, typename TWeight>
 SccResult<TVertex> findStronglyConnectedComponents(
@@ -728,55 +803,8 @@ SccResult<TVertex> findStronglyConnectedComponents(
 		components.pushBack(std::move(compValues));
 	}
 
-	return SccResult<TVertex>(std::move(components));
+	return detail::ResultFactory::buildScc(std::move(components));
 }
-
-template <typename TVertex>
-class TopologicalSortResult {
-	private:
-		bool acyclicFlag;
-		DynamicArray<TVertex> sortedVertices;
-
-	public:
-		TopologicalSortResult(bool isAcyclic, DynamicArray<TVertex>&& order)
-			: acyclicFlag(isAcyclic), sortedVertices(std::move(order)) {}
-
-		bool isDAG() const noexcept {
-			return acyclicFlag;
-		}
-
-		const DynamicArray<TVertex>& order() const noexcept {
-			return sortedVertices;
-		}
-
-		void print(std::ostream& os = std::cout) const {
-			bool useColor = (&os == &std::cout);
-			const char* cyan = useColor ? "\033[36m" : "";
-			const char* green = useColor ? "\033[32m" : "";
-			const char* red = useColor ? "\033[31m" : "";
-			const char* yellow = useColor ? "\033[33m" : "";
-			const char* reset = useColor ? "\033[0m" : "";
-
-			os << cyan << "Топологическое упорядочение" << reset << ":\n";
-			if (!acyclicFlag) {
-				os << red << "  Граф содержит цикл. Топологический порядок не существует."
-					<< reset << "\n";
-				return;
-			}
-			if (sortedVertices.isEmpty()) {
-				os << yellow << "  (граф пуст)" << reset << "\n";
-				return;
-			}
-			os << "  ";
-			for (std::size_t i = 0; i < sortedVertices.size(); ++i) {
-				if (i > 0) {
-					os << " -> ";
-				}
-				os << green << sortedVertices[i] << reset;
-			}
-			os << "\n";
-		}
-};
 
 template <typename TVertex, typename TWeight>
 TopologicalSortResult<TVertex> topologicalSort(
@@ -817,9 +845,9 @@ TopologicalSortResult<TVertex> topologicalSort(
 	}
 
 	if (resultOrder.size() != n) {
-		return TopologicalSortResult<TVertex>(false, DynamicArray<TVertex>());
+		return detail::ResultFactory::buildTopo(false, DynamicArray<TVertex>());
 	}
-	return TopologicalSortResult<TVertex>(true, std::move(resultOrder));
+	return detail::ResultFactory::buildTopo(true, std::move(resultOrder));
 }
 
 #endif

@@ -14,7 +14,6 @@
 #include "dynamic_array.hpp"
 #include "graph_algorithms.hpp"
 
-
 namespace {
 
 std::string formatDouble(double value, int decimals) {
@@ -54,8 +53,16 @@ DirectedGraph<int, int> buildShuffledSparseGraph(
 	std::size_t vertexCount,
 	std::size_t edgeCount,
 	unsigned int seed,
-	int& outSource
+	int& outSource,
+	int& outTarget
 ) {
+	DirectedGraph<int, int> graph;
+	if (vertexCount == 0) {
+		outSource = 0;
+		outTarget = 0;
+		return graph;
+	}
+
 	DynamicArray<int> ids;
 	ids.reserve(vertexCount);
 	for (std::size_t i = 0; i < vertexCount; ++i) {
@@ -69,7 +76,6 @@ DirectedGraph<int, int> buildShuffledSparseGraph(
 		std::swap(ids[i - 1], ids[j]);
 	}
 
-	DirectedGraph<int, int> graph;
 	for (std::size_t i = 0; i < vertexCount; ++i) {
 		graph.addVertex(ids[i]);
 	}
@@ -100,6 +106,7 @@ DirectedGraph<int, int> buildShuffledSparseGraph(
 	}
 
 	outSource = ids[0];
+	outTarget = ids[vertexCount - 1];
 	return graph;
 }
 
@@ -132,14 +139,24 @@ void runBenchmark(const std::string& csvFilename) {
 	const std::size_t sizes[] = {250, 500, 1000, 1500, 2500};
 	const std::size_t sizeCount = sizeof(sizes) / sizeof(sizes[0]);
 	const std::size_t avgDegree = 4;
-	const int runs = 3;
+	const int runs = 5;
 
 	int warmupSource = 0;
-	DirectedGraph<int, int> warmupGraph = buildShuffledSparseGraph(150, 600, 777, warmupSource);
+	int warmupTarget = 0;
+	DirectedGraph<int, int> warmupGraph = buildShuffledSparseGraph(150, 600, 777, warmupSource, warmupTarget);
 	volatile long long sink = 0;
-	sink += checksumResult(dijkstraHeap(warmupGraph, warmupSource), 150);
-	sink += checksumResult(dijkstraArray(warmupGraph, warmupSource), 150);
-	sink += checksumResult(bellmanFord(warmupGraph, warmupSource), 150);
+	ShortestPathResult<int, int> w1 = dijkstraHeap(warmupGraph, warmupSource);
+	if (w1.isReachable(warmupTarget)) {
+		sink = sink + w1.getDistance(warmupTarget);
+	}
+	ShortestPathResult<int, int> w2 = dijkstraArray(warmupGraph, warmupSource);
+	if (w2.isReachable(warmupTarget)) {
+		sink = sink + w2.getDistance(warmupTarget);
+	}
+	ShortestPathResult<int, int> w3 = bellmanFord(warmupGraph, warmupSource);
+	if (w3.isReachable(warmupTarget)) {
+		sink = sink + w3.getDistance(warmupTarget);
+	}
 
 	DynamicArray<BenchmarkRow> rows;
 	rows.reserve(sizeCount);
@@ -150,17 +167,15 @@ void runBenchmark(const std::string& csvFilename) {
 		unsigned int seed = static_cast<unsigned int>(1000 + idx * 37);
 
 		int source = 0;
-		DirectedGraph<int, int> graph = buildShuffledSparseGraph(vCount, eCount, seed, source);
-
-		long long heapCheck = 0;
-		long long arrayCheck = 0;
-		long long bfCheck = 0;
+		int target = 0;
+		DirectedGraph<int, int> graph = buildShuffledSparseGraph(vCount, eCount, seed, source, target);
 
 		auto t0 = std::chrono::steady_clock::now();
 		for (int r = 0; r < runs; ++r) {
 			ShortestPathResult<int, int> res = dijkstraHeap(graph, source);
-			heapCheck = checksumResult(res, vCount);
-			sink += heapCheck;
+			if (res.isReachable(target)) {
+				sink = sink + res.getDistance(target);
+			}
 		}
 		auto t1 = std::chrono::steady_clock::now();
 		double heapMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / runs;
@@ -168,8 +183,9 @@ void runBenchmark(const std::string& csvFilename) {
 		auto t2 = std::chrono::steady_clock::now();
 		for (int r = 0; r < runs; ++r) {
 			ShortestPathResult<int, int> res = dijkstraArray(graph, source);
-			arrayCheck = checksumResult(res, vCount);
-			sink += arrayCheck;
+			if (res.isReachable(target)) {
+				sink = sink + res.getDistance(target);
+			}
 		}
 		auto t3 = std::chrono::steady_clock::now();
 		double arrayMs = std::chrono::duration<double, std::milli>(t3 - t2).count() / runs;
@@ -177,16 +193,21 @@ void runBenchmark(const std::string& csvFilename) {
 		auto t4 = std::chrono::steady_clock::now();
 		for (int r = 0; r < runs; ++r) {
 			ShortestPathResult<int, int> res = bellmanFord(graph, source);
-			bfCheck = checksumResult(res, vCount);
-			sink += bfCheck;
+			if (res.isReachable(target)) {
+				sink = sink + res.getDistance(target);
+			}
 		}
 		auto t5 = std::chrono::steady_clock::now();
 		double bfMs = std::chrono::duration<double, std::milli>(t5 - t4).count() / runs;
 
+		long long heapCheck = checksumResult(dijkstraHeap(graph, source), vCount);
+		long long arrayCheck = checksumResult(dijkstraArray(graph, source), vCount);
+		long long bfCheck = checksumResult(bellmanFord(graph, source), vCount);
 		if (heapCheck != arrayCheck || heapCheck != bfCheck) {
 			std::cout << "\033[31mОшибка консистентности результатов на V=" << vCount << "\033[0m\n";
 			return;
 		}
+		sink = sink + heapCheck;
 
 		BenchmarkRow row;
 		row.vertices = vCount;
@@ -199,6 +220,7 @@ void runBenchmark(const std::string& csvFilename) {
 		rows.pushBack(row);
 	}
 
+	std::cout << "Среднее время 1 запуска (" << runs << " прогонов), ускорение относительно Дейкстры с кучей:\n";
 	const std::string border = "+------+-------+------------+------------+------------+----------+----------+";
 	std::cout << border << "\n";
 	std::cout << "|    V |     E |  Heap (ms) | Array (ms) |  B-F (ms)  | vs Array |  vs B-F  |\n";
@@ -215,7 +237,7 @@ void runBenchmark(const std::string& csvFilename) {
 			<< " |\n";
 	}
 	std::cout << border << "\n";
-	std::cout << "\033[32mПроверка консистентности пройдена (контрольная сумма: "
+	std::cout << "\033[32mПроверка консистентности по всем вершинам пройдена (контрольная сумма: "
 		<< static_cast<long long>(sink) << ")\033[0m\n";
 
 	std::ofstream csv(csvFilename);

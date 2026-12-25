@@ -18,6 +18,9 @@ class DynamicArray {
 			if (count == 0) {
 				return nullptr;
 			}
+			if (count > static_cast<std::size_t>(-1) / sizeof(T)) {
+				throw std::bad_alloc();
+			}
 			return static_cast<T*>(::operator new(sizeof(T) * count));
 		}
 
@@ -47,7 +50,13 @@ class DynamicArray {
 		}
 
 		std::size_t nextCapacity() const {
-			return capacity == 0 ? 4 : capacity * 2;
+			if (capacity == 0) {
+				return 4;
+			}
+			if (capacity > static_cast<std::size_t>(-1) / 2) {
+				throw std::bad_alloc();
+			}
+			return capacity * 2;
 		}
 
 	public:
@@ -171,16 +180,20 @@ class DynamicArray {
 			if (length == capacity) {
 				std::size_t newCap = nextCapacity();
 				T* newData = allocateRaw(newCap);
+				bool tailConstructed = false;
 				std::size_t constructed = 0;
 				try {
+					new (newData + length) T(value);
+					tailConstructed = true;
 					for (std::size_t i = 0; i < length; ++i) {
 						new (newData + i) T(std::move_if_noexcept(data[i]));
 						++constructed;
 					}
-					new (newData + length) T(value);
-					++constructed;
 				} catch (...) {
 					destroyRange(newData, constructed);
+					if (tailConstructed) {
+						newData[length].~T();
+					}
 					::operator delete(newData);
 					throw;
 				}
@@ -199,16 +212,20 @@ class DynamicArray {
 			if (length == capacity) {
 				std::size_t newCap = nextCapacity();
 				T* newData = allocateRaw(newCap);
+				bool tailConstructed = false;
 				std::size_t constructed = 0;
 				try {
+					new (newData + length) T(std::move(value));
+					tailConstructed = true;
 					for (std::size_t i = 0; i < length; ++i) {
 						new (newData + i) T(std::move_if_noexcept(data[i]));
 						++constructed;
 					}
-					new (newData + length) T(std::move(value));
-					++constructed;
 				} catch (...) {
 					destroyRange(newData, constructed);
+					if (tailConstructed) {
+						newData[length].~T();
+					}
 					::operator delete(newData);
 					throw;
 				}
@@ -235,30 +252,75 @@ class DynamicArray {
 			if (index >= length) {
 				throw std::out_of_range("DynamicArray::removeAt: index out of range");
 			}
-			DynamicArray next;
-			next.reserve(length - 1);
-			for (std::size_t i = 0; i < length; ++i) {
-				if (i != index) {
-					next.pushBack(data[i]);
+			if constexpr (std::is_nothrow_move_assignable_v<T>) {
+				for (std::size_t i = index; i + 1 < length; ++i) {
+					data[i] = std::move(data[i + 1]);
 				}
+				data[length - 1].~T();
+				--length;
+			} else {
+				DynamicArray next;
+				next.reserve(length - 1);
+				for (std::size_t i = 0; i < length; ++i) {
+					if (i != index) {
+						next.pushBack(data[i]);
+					}
+				}
+				swap(next);
 			}
-			swap(next);
 		}
 
 		void insertAt(std::size_t index, const T& value) {
 			if (index > length) {
 				throw std::out_of_range("DynamicArray::insertAt: index out of range");
 			}
-			DynamicArray next;
-			next.reserve(length + 1);
-			for (std::size_t i = 0; i < index; ++i) {
-				next.pushBack(data[i]);
+			if constexpr (std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>) {
+				if (length < capacity) {
+					T copy(value);
+					if (index == length) {
+						new (data + length) T(std::move(copy));
+					} else {
+						new (data + length) T(std::move(data[length - 1]));
+						for (std::size_t i = length - 1; i > index; --i) {
+							data[i] = std::move(data[i - 1]);
+						}
+						data[index] = std::move(copy);
+					}
+					++length;
+					return;
+				}
 			}
-			next.pushBack(value);
-			for (std::size_t i = index; i < length; ++i) {
-				next.pushBack(data[i]);
+
+			std::size_t newCap = (length == capacity) ? nextCapacity() : capacity;
+			T* newData = allocateRaw(newCap);
+			bool insertedConstructed = false;
+			std::size_t leftConstructed = 0;
+			std::size_t rightConstructed = 0;
+			try {
+				new (newData + index) T(value);
+				insertedConstructed = true;
+				for (std::size_t i = 0; i < index; ++i) {
+					new (newData + i) T(std::move_if_noexcept(data[i]));
+					++leftConstructed;
+				}
+				for (std::size_t i = index; i < length; ++i) {
+					new (newData + i + 1) T(std::move_if_noexcept(data[i]));
+					++rightConstructed;
+				}
+			} catch (...) {
+				destroyRange(newData + index + 1, rightConstructed);
+				destroyRange(newData, leftConstructed);
+				if (insertedConstructed) {
+					newData[index].~T();
+				}
+				::operator delete(newData);
+				throw;
 			}
-			swap(next);
+			destroyRange(data, length);
+			::operator delete(data);
+			data = newData;
+			capacity = newCap;
+			++length;
 		}
 
 		T& operator[](std::size_t index) noexcept {
